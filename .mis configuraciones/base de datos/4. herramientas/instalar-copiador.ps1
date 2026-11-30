@@ -18,7 +18,7 @@
   NO necesita permisos de administrador: todo va en HKCU, la rama del usuario.
   Hay que ejecutarlo UNA VEZ POR USUARIO de Windows en cada equipo.
 
-      powershell -ExecutionPolicy Bypass -File instalar-copiador.ps1 -Api http://192.168.2.173:8009/
+      powershell -ExecutionPolicy Bypass -File instalar-copiador.ps1 -Api http://192.168.2.173:8008/
 
   Por defecto trae WhatsApp al frente y pega. No envía: WhatsApp enseña la
   previsualización y el envío lo confirma la persona. Para que sólo copie y se

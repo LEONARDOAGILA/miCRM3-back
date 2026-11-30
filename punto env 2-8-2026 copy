@@ -9,7 +9,7 @@ LOG_LEVEL=debug
 
 
 #PARA DESARROLLO
-APP_URL=http://192.168.2.173:8009/
+APP_URL=http://192.168.2.173:8008/
 
 #PARA PRODUCCION
 #APP_URL=http://localhost

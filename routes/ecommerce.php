@@ -8,6 +8,9 @@ use App\Http\Controllers\ecommerce\CategoriaWebController;
 use App\Http\Controllers\ecommerce\CategoriaWebPublicoController;
 use App\Http\Controllers\ecommerce\MarcaWebPublicoController;
 use App\Http\Controllers\ecommerce\CuerpoController;
+use App\Http\Controllers\ecommerce\DecoracionController;
+use App\Http\Controllers\ecommerce\DecoracionPublicoController;
+use App\Http\Controllers\ecommerce\DetalleProductoController;
 use App\Http\Controllers\ecommerce\EncabezadoController;
 use App\Http\Controllers\ecommerce\GaleriaController;
 use App\Http\Controllers\ecommerce\GaleriaPublicoController;
@@ -22,6 +25,8 @@ use App\Http\Controllers\ecommerce\ProductoPublicoController;
 use App\Http\Controllers\ecommerce\GrupoProductosController;
 use App\Http\Controllers\ecommerce\ResumenController;
 use App\Http\Controllers\ecommerce\SeccionPublicaController;
+use App\Http\Controllers\ecommerce\VentanaEmergenteController;
+use App\Http\Controllers\ecommerce\VentanaEmergentePublicoController;
 
 // ============================================================================
 // MÓDULO ECOMMERCE. Prefijo global: /ecommerce (RouteServiceProvider).
@@ -143,6 +148,17 @@ Route::group(['prefix' => 'publico'], function () {
     Route::get('documentos',       [PaginaInformativaPublicoController::class, 'documentos']);
     Route::get('paginas/{clave}',  [PaginaInformativaPublicoController::class, 'pagina'])
          ->where('clave', '[a-z0-9_-]+');
+
+    // La decoración de temporada que toca hoy, o null. La pide el layout de la
+    // tienda al abrir cualquier página; el `alcance` que devuelve dice si se
+    // dibuja sólo en la portada o en todas.
+    Route::get('decoraciones/hoy', [DecoracionPublicoController::class, 'hoy']);
+
+    // Las ventanas emergentes que salen hoy, EN ORDEN. Devuelve una LISTA, no
+    // una sola: salen varias, una detrás de otra. La pide el layout de la
+    // tienda al abrir cualquier página; el `alcance` de cada una dice si se
+    // enseña sólo en la portada o en todas.
+    Route::get('ventanas-emergentes/hoy', [VentanaEmergentePublicoController::class, 'hoy']);
 });
 
 // ----------------------------------------------------------------------------
@@ -386,30 +402,99 @@ Route::group([
     'prefix' => 'pie', 'middleware' => ['jwt.auth', 'usuario.activo']
 ], function () {
 
-    Route::get('getPie',   [PiePaginaController::class, 'getPie']);    // config + columnas + enlaces
-    Route::post('editPie', [PiePaginaController::class, 'editPie']);   // { config }
+    // LOS PIES. Como los encabezados de campaña: varios, con fechas y uno
+    // predeterminado. Las demás rutas llevan `pie_id`; sin él se entiende el
+    // predeterminado (ecommerce.fn_pie_cual).
+    Route::get('pies',                [PiePaginaController::class, 'pies']);         // la lista, con quién manda hoy
+    Route::post('addPie',             [PiePaginaController::class, 'addPie']);       // { nombre, copiar_de? }
+    Route::post('savePie/{id}',       [PiePaginaController::class, 'savePie'])->whereNumber('id');       // { nombre, desde?, hasta?, activo? }
+    Route::post('activarPie/{id}',    [PiePaginaController::class, 'activarPie'])->whereNumber('id');    // { activo? }; sin valor, alterna
+    Route::post('principalPie/{id}',  [PiePaginaController::class, 'principalPie'])->whereNumber('id');
+    Route::delete('deletePie/{id}',   [PiePaginaController::class, 'deletePie'])->whereNumber('id');     // sin papelera; permiso «eliminar»
+
+    Route::get('getPie',   [PiePaginaController::class, 'getPie']);    // ?pie_id=; config + columnas + elementos + derechos
+    Route::post('editPie', [PiePaginaController::class, 'editPie']);   // { pie_id?, config } redes, derechos, colores y letra
 
     Route::post('addColumna',           [PiePaginaController::class, 'addColumna']);
     Route::post('editColumna/{id}',     [PiePaginaController::class, 'editColumna'])->whereNumber('id');
-    Route::delete('deleteColumna/{id}', [PiePaginaController::class, 'deleteColumna'])->whereNumber('id'); // se lleva sus enlaces
+    Route::delete('deleteColumna/{id}', [PiePaginaController::class, 'deleteColumna'])->whereNumber('id'); // se lleva sus elementos
 
     // El FICHERO de la imagen de una columna va aparte: editColumna escribe
     // todos sus campos, así que renombrarla la borraría
     Route::post('imagenColumna/{id}',   [PiePaginaController::class, 'imagenColumna'])->whereNumber('id');   // multipart: imagen
     Route::delete('imagenColumna/{id}', [PiePaginaController::class, 'quitarImagenColumna'])->whereNumber('id');
 
-    Route::post('addEnlace',           [PiePaginaController::class, 'addEnlace']);
-    Route::post('editEnlace/{id}',     [PiePaginaController::class, 'editEnlace'])->whereNumber('id');
-    Route::delete('deleteEnlace/{id}', [PiePaginaController::class, 'deleteEnlace'])->whereNumber('id');
+    // LOS ELEMENTOS de una columna: enlace (con sub-enlaces), párrafo, imagen
+    // y franja de iconos. Sin `columna_id` ni `padre_id`, va a la franja de
+    // los derechos.
+    Route::post('addElemento',           [PiePaginaController::class, 'addElemento']);       // { columna_id|padre_id|pie_id, tipo, … }
+    Route::post('editElemento/{id}',     [PiePaginaController::class, 'editElemento'])->whereNumber('id');
+    Route::post('activarElemento/{id}',  [PiePaginaController::class, 'activarElemento'])->whereNumber('id'); // { activo? }
+    Route::post('moverElemento/{id}',    [PiePaginaController::class, 'moverElemento'])->whereNumber('id');   // { columna_id?, padre_id?, antes_de? }
+    Route::delete('deleteElemento/{id}', [PiePaginaController::class, 'deleteElemento'])->whereNumber('id');  // se lleva su rama
 
-    Route::post('ordenarColumnas', [PiePaginaController::class, 'ordenarColumnas']); // { ids: [...] }
-    Route::post('ordenarEnlaces',  [PiePaginaController::class, 'ordenarEnlaces']);  // { ids: [...] }
+    Route::post('imagenElemento/{id}',   [PiePaginaController::class, 'imagenElemento'])->whereNumber('id');  // multipart: imagen
+    Route::delete('imagenElemento/{id}', [PiePaginaController::class, 'quitarImagenElemento'])->whereNumber('id');
 
-    // La papelera es UNA para columnas y enlaces: borrar una columna se lleva
-    // los suyos y hay que verlos juntos.
-    Route::get('papelera',          [PiePaginaController::class, 'papelera']);
-    Route::post('restaurar',        [PiePaginaController::class, 'restaurar']);      // { tipo, id }
-    Route::delete('vaciarPapelera', [PiePaginaController::class, 'vaciarPapelera']); // permiso «vaciar»
+    // Los iconos de una franja: redes sociales, o logos de bancos y tarjetas
+    Route::post('addIcono',           [PiePaginaController::class, 'addIcono']);     // { elemento_id, red | … }
+    Route::post('editIcono/{id}',     [PiePaginaController::class, 'editIcono'])->whereNumber('id');
+    Route::delete('deleteIcono/{id}', [PiePaginaController::class, 'deleteIcono'])->whereNumber('id');
+    Route::post('imagenIcono/{id}',   [PiePaginaController::class, 'imagenIcono'])->whereNumber('id');  // multipart: imagen
+
+    Route::post('ordenarColumnas',  [PiePaginaController::class, 'ordenarColumnas']);  // { ids: [...] }
+    Route::post('ordenarElementos', [PiePaginaController::class, 'ordenarElementos']); // { ids: [...] }
+    Route::post('ordenarIconos',    [PiePaginaController::class, 'ordenarIconos']);    // { ids: [...] }
+
+    // La papelera es UNA por pie: columnas, elementos e iconos. Borrar una
+    // columna se lleva los suyos y hay que verlos juntos.
+    Route::get('papelera',          [PiePaginaController::class, 'papelera']);        // ?pie_id=
+    Route::post('restaurar',        [PiePaginaController::class, 'restaurar']);       // { tipo: columna|elemento|icono, id }
+    Route::delete('vaciarPapelera', [PiePaginaController::class, 'vaciarPapelera']);  // ?pie_id=; permiso «vaciar»
+
+    // Quién tocó qué. `tabla` viaja porque el pie son cuatro tablas, y el
+    // controlador sólo admite ésas.
+    Route::get('auditoria',         [PiePaginaController::class, 'auditoria']);       // ?tabla=&id=&pagina=&tamanio=
+});
+
+// ----------------------------------------------------------------------------
+// EL DISEÑO DE LA FICHA DEL PRODUCTO (administración)
+// ----------------------------------------------------------------------------
+// Varios diseños con sus fechas, como los encabezados y los pies. Las rutas
+// llevan `diseno_id`; sin él se entiende el predeterminado.
+//
+// LO QUE VE LA TIENDA NO TIENE RUTA: viaja dentro de la ficha del producto
+// (`publico/productos/{id}`), en la clave `diseno`.
+Route::group([
+    'prefix' => 'detalleProducto', 'middleware' => ['jwt.auth', 'usuario.activo']
+], function () {
+
+    Route::get('disenos',               [DetalleProductoController::class, 'disenos']);
+    Route::get('getDiseno',             [DetalleProductoController::class, 'getDiseno']);        // ?diseno_id=
+    Route::post('addDiseno',            [DetalleProductoController::class, 'addDiseno']);        // { nombre, copiar_de? }
+    Route::post('saveDiseno/{id}',      [DetalleProductoController::class, 'saveDiseno'])->whereNumber('id');
+    Route::post('activarDiseno/{id}',   [DetalleProductoController::class, 'activarDiseno'])->whereNumber('id');
+    Route::post('principalDiseno/{id}', [DetalleProductoController::class, 'principalDiseno'])->whereNumber('id');
+    Route::delete('deleteDiseno/{id}',  [DetalleProductoController::class, 'deleteDiseno'])->whereNumber('id'); // permiso «eliminar»
+
+    // Los seis bloques: no se crean ni se borran, sólo se ordenan, se
+    // esconden y se les cambia la pinta
+    Route::post('saveBloque/{id}',    [DetalleProductoController::class, 'saveBloque'])->whereNumber('id');
+    Route::post('activarBloque/{id}', [DetalleProductoController::class, 'activarBloque'])->whereNumber('id');
+    Route::post('ordenarBloques',     [DetalleProductoController::class, 'ordenarBloques']);     // { ids: [...] }
+
+    Route::post('addCinta',          [DetalleProductoController::class, 'addCinta']);
+    Route::post('saveCinta/{id}',    [DetalleProductoController::class, 'saveCinta'])->whereNumber('id');
+    Route::delete('deleteCinta/{id}',[DetalleProductoController::class, 'deleteCinta'])->whereNumber('id');
+    Route::post('ordenarCintas',     [DetalleProductoController::class, 'ordenarCintas']);       // { ids: [...] }
+    // Sube un logo y devuelve su nombre: la pantalla lo mete en las filas de
+    // la cinta y guarda la cinta entera (un icono no tiene id propio)
+    Route::post('imagenCinta',       [DetalleProductoController::class, 'imagenCinta']);         // multipart: imagen
+
+    Route::get('papelera',             [DetalleProductoController::class, 'papelera']);          // ?diseno_id=
+    Route::post('restaurarCinta/{id}', [DetalleProductoController::class, 'restaurarCinta'])->whereNumber('id');
+    Route::delete('vaciarPapelera',    [DetalleProductoController::class, 'vaciarPapelera']);    // permiso «vaciar»
+    Route::get('auditoria',            [DetalleProductoController::class, 'auditoria']);         // ?tabla=&id=
 });
 
 // ----------------------------------------------------------------------------
@@ -476,4 +561,69 @@ Route::group([
     Route::post('quitar/{id}',       [GrupoProductosController::class, 'quitar'])->whereNumber('id');        // { producto_ids: [...] }
     Route::post('ordenar/{id}',      [GrupoProductosController::class, 'ordenar'])->whereNumber('id');       // { producto_ids: [...] }
     Route::post('agregarFiltro/{id}', [GrupoProductosController::class, 'agregarFiltro'])->whereNumber('id'); // { search?, marca_ids?, … }
+});
+
+// ----------------------------------------------------------------------------
+// LAS DECORACIONES DE TEMPORADA (administración)
+// ----------------------------------------------------------------------------
+// Nieve en diciembre, corazones en febrero, calabazas en octubre. SÓLO SE
+// DIBUJA UNA y quién gana lo decide la base: la puntual tapa a la que se repite
+// cada año y, entre iguales, la de orden más bajo. Por eso `ordenarDecoraciones`
+// también tira la caché pública: mover una puede cambiar cuál sale hoy.
+//
+// La auditoría NO tiene SQL propio: la escribe el disparador de la tabla y se
+// lee con el lector general (auditoria.fn_auditoria_listar_paginado).
+Route::group([
+    'prefix' => 'decoracion', 'middleware' => ['jwt.auth', 'usuario.activo']
+], function () {
+    Route::get('allDecoraciones',          [DecoracionController::class, 'allDecoraciones']);
+    Route::get('catalogos',                [DecoracionController::class, 'catalogos']);
+    Route::get('auditoria',                [DecoracionController::class, 'auditoria']);          // ?id=&pagina=&tamanio=
+
+    Route::post('addDecoracion',           [DecoracionController::class, 'addDecoracion']);
+    Route::post('editDecoracion/{id}',     [DecoracionController::class, 'editDecoracion'])->whereNumber('id');
+    Route::post('activarDecoracion/{id}',  [DecoracionController::class, 'activarDecoracion'])->whereNumber('id'); // { activo? }
+    Route::post('ordenarDecoraciones',     [DecoracionController::class, 'ordenarDecoraciones']); // { ids: [...] }
+
+    Route::delete('deleteDecoracion/{id}', [DecoracionController::class, 'deleteDecoracion'])->whereNumber('id');
+    Route::get('papelera',                 [DecoracionController::class, 'papelera']);
+    Route::post('restaurar',               [DecoracionController::class, 'restaurar']);           // { ids: [...] }
+    Route::delete('vaciarPapelera',        [DecoracionController::class, 'vaciarPapelera']);
+});
+
+// ----------------------------------------------------------------------------
+// LAS VENTANAS EMERGENTES (administración)
+// ----------------------------------------------------------------------------
+// La publicidad que salta al entrar a la tienda. Traída de «Publicidad de
+// inicio» del CRM de la oficina, con tres cosas que allá no se pueden hacer:
+// acepta VÍDEOS además de imágenes, SALEN VARIAS en el orden configurado, y
+// cada una elige entre ventana centrada y TODA LA PANTALLA.
+//
+// `ordenarVentanas` tira la caché pública igual que guardar: aquí el orden es
+// el orden en que el cliente las ve, no estética.
+//
+// El fichero SE SUBE ANTES de guardar (subirImagen / subirVideo devuelven su
+// nombre) para poder verlo en la vista previa antes de decidir.
+//
+// La auditoría NO tiene SQL propio: la escribe el disparador de la tabla y se
+// lee con el lector general (auditoria.fn_auditoria_listar_paginado).
+Route::group([
+    'prefix' => 'ventanaEmergente', 'middleware' => ['jwt.auth', 'usuario.activo']
+], function () {
+    Route::get('allVentanas',           [VentanaEmergenteController::class, 'allVentanas']);
+    Route::get('catalogos',             [VentanaEmergenteController::class, 'catalogos']);
+    Route::get('auditoria',             [VentanaEmergenteController::class, 'auditoria']);      // ?id=&pagina=&tamanio=
+
+    Route::post('subirImagen',          [VentanaEmergenteController::class, 'subirImagen']);    // multipart: imagen
+    Route::post('subirVideo',           [VentanaEmergenteController::class, 'subirVideo']);     // multipart: video
+
+    Route::post('addVentana',           [VentanaEmergenteController::class, 'addVentana']);
+    Route::post('editVentana/{id}',     [VentanaEmergenteController::class, 'editVentana'])->whereNumber('id');
+    Route::post('activarVentana/{id}',  [VentanaEmergenteController::class, 'activarVentana'])->whereNumber('id'); // { activo? }
+    Route::post('ordenarVentanas',      [VentanaEmergenteController::class, 'ordenarVentanas']); // { ids: [...] }
+
+    Route::delete('deleteVentana/{id}', [VentanaEmergenteController::class, 'deleteVentana'])->whereNumber('id');
+    Route::get('papelera',              [VentanaEmergenteController::class, 'papelera']);
+    Route::post('restaurar',            [VentanaEmergenteController::class, 'restaurar']);       // { ids: [...] }
+    Route::delete('vaciarPapelera',     [VentanaEmergenteController::class, 'vaciarPapelera']);
 });

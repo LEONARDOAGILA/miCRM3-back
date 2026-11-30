@@ -42,6 +42,45 @@ class SeccionPublicaController extends Controller
         Cache::forget(self::CACHE_CLAVE);
     }
 
+    /**
+     * Las direcciones de las imágenes de una lista de elementos del pie, y de
+     * lo que cuelgue de ellos.
+     *
+     * SE LLAMA A SÍ MISMA porque los sub-enlaces llegan dentro de su padre, y
+     * un sub-enlace puede ser cualquier cosa. Lo que viaja de la base es el
+     * NOMBRE del fichero; `url` se añade aquí, como en el resto del ecommerce,
+     * para que mover el CRM de máquina o de puerto no deje direcciones viejas
+     * guardadas.
+     */
+    private function urlsDeItems(array &$items): void
+    {
+        foreach ($items as &$item) {
+            if (!is_array($item)) {
+                continue;
+            }
+
+            // Un elemento de tipo imagen
+            if (array_key_exists('imagen', $item) && !is_array($item['imagen'])) {
+                $item['imagen'] = $this->urlImagenEcommerce($item['imagen']);
+            }
+
+            // Los logos de una franja de iconos
+            if (isset($item['items']) && is_array($item['items'])) {
+                foreach ($item['items'] as &$icono) {
+                    if (is_array($icono) && array_key_exists('imagen', $icono)) {
+                        $icono['imagen'] = $this->urlImagenEcommerce($icono['imagen']);
+                    }
+                }
+                unset($icono);
+            }
+
+            if (isset($item['hijos']) && is_array($item['hijos'])) {
+                $this->urlsDeItems($item['hijos']);
+            }
+        }
+        unset($item);
+    }
+
     public function listar()
     {
         try {
@@ -78,6 +117,14 @@ class SeccionPublicaController extends Controller
                             if (is_array($grupo['imagen'] ?? null)) {
                                 $grupo['imagen']['url'] = $this->urlImagenEcommerce($grupo['imagen']['archivo'] ?? null);
                                 unset($grupo['imagen']['archivo']);
+                            }
+                            // Y LAS DE DENTRO DE LA COLUMNA. Desde el
+                            // 29/11/2026 un elemento puede ser una imagen, y
+                            // una franja de logos lleva una por icono: van
+                            // ANIDADAS, porque un enlace puede tener
+                            // sub-enlaces con sus propias cosas dentro.
+                            if (isset($grupo['items']) && is_array($grupo['items'])) {
+                                $this->urlsDeItems($grupo['items']);
                             }
                         }
                         unset($grupo);

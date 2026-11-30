@@ -4,8 +4,8 @@ Laravel 10 sobre PHP 8.1, PostgreSQL. Es la API que consume `miCRM3-front`.
 
 ## Cómo se levanta
 
-`php artisan serve --host=0.0.0.0 --port=8009` — no hay Apache delante, y en el
-`.env` `APP_URL` apunta a ese puerto. Si el 8009 no responde, **hay que
+`php artisan serve --host=0.0.0.0 --port=8008` — no hay Apache delante, y en el
+`.env` `APP_URL` apunta a ese puerto. Si el 8008 no responde, **hay que
 relanzarlo**; no matar `php.exe` en bloque, que se lleva por delante otras cosas.
 
 Es de un solo proceso: cada petición carga Laravel entero (~250 ms). Cuando algo

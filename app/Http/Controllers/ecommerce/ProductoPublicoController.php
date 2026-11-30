@@ -136,6 +136,17 @@ class ProductoPublicoController extends Controller
             }
             $data['relacionados'] = $this->conUrls($data['relacionados'] ?? []);
 
+            // CÓMO SE PINTA LA FICHA: el orden de los bloques, sus colores y
+            // las cintas. Viaja DENTRO de la ficha y no por su propia ruta
+            // porque es lo mismo para todos los productos y la tienda lo
+            // necesita para pintar: pedirlo aparte sería esperar dos
+            // respuestas antes de enseñar nada. Va cacheado diez minutos.
+            //
+            // `franjas` SE QUEDA porque la tienda vieja todavía la lee; desde
+            // el 29/11/2026 las cintas son `diseno.cintas` y aquélla llega
+            // siempre vacía.
+            $data['diseno'] = app(DetalleProductoPublicoController::class)->paraLaTienda();
+
             return $this->successResponse($data, $data['producto']['nombre'] ?? 'Producto')
                         ->header('Cache-Control', 'no-cache');
 
