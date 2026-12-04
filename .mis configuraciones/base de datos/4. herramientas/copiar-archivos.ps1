@@ -18,7 +18,7 @@
   copiar, abrir el chat, esperar a que esté delante y pegar.
 
   Uso (lo llama Windows, no se ejecuta a mano):
-      powershell -File copiar-archivos.ps1 "micrm3://enviar?ids=12,13&tel=593987654321&texto=Hola" -Api http://servidor:8009/
+      powershell -File copiar-archivos.ps1 "micrm3://enviar?ids=12,13&tel=593987654321&texto=Hola" -Api http://servidor:8008/
 
   Sólo copiar, sin abrir nada:
       powershell -File copiar-archivos.ps1 "micrm3://copiar?ids=12" -Api http://... -SinPegar

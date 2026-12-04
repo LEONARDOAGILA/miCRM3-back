@@ -16,11 +16,11 @@ La carpeta es ésta:
    correo en Outlook). El -Api se graba en el registro: si cambia la IP del
    servidor, hay que volver a instalarlo.
 
-   powershell -ExecutionPolicy Bypass -File "C:\xampp\htdocs\desarrollo\miCRM3\miCRM3-back\.mis configuraciones\base de datos\4. herramientas\instalar-copiador.ps1" -Api "http://192.168.2.173:8009/" -Enviar -EsperaChat 2500 -EsperaFoco 800 -EsperaEnvio 1400
+   powershell -ExecutionPolicy Bypass -File "C:\xampp\htdocs\desarrollo\miCRM3\miCRM3-back\.mis configuraciones\base de datos\4. herramientas\instalar-copiador.ps1" -Api "http://192.168.2.173:8008/" -Enviar -EsperaChat 2500 -EsperaFoco 800 -EsperaEnvio 1400
 
    En equipos rápidos se pueden bajar las esperas:
 
-   powershell -ExecutionPolicy Bypass -File "C:\xampp\htdocs\desarrollo\miCRM3\miCRM3-back\.mis configuraciones\base de datos\4. herramientas\instalar-copiador.ps1" -Api "http://192.168.2.173:8009/" -Enviar -EsperaChat 1000 -EsperaFoco 500 -EsperaEnvio 600
+   powershell -ExecutionPolicy Bypass -File "C:\xampp\htdocs\desarrollo\miCRM3\miCRM3-back\.mis configuraciones\base de datos\4. herramientas\instalar-copiador.ps1" -Api "http://192.168.2.173:8008/" -Enviar -EsperaChat 1000 -EsperaFoco 500 -EsperaEnvio 600
 
 
 PARA QUITARLOS
@@ -30,4 +30,4 @@ PARA QUITARLOS
 
 
 
-powershell -ExecutionPolicy Bypass -File "…\4. herramientas\instalar-copiador.ps1" -Api "http://192.168.2.173:8009/"
+powershell -ExecutionPolicy Bypass -File "…\4. herramientas\instalar-copiador.ps1" -Api "http://192.168.2.173:8008/"
