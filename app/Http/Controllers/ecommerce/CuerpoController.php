@@ -42,6 +42,8 @@ use App\Http\Resources\ApiResponder;
  *   POST   ecommerce/cuerpo/editCuerpo/{id}       lo mismo
  *   POST   ecommerce/cuerpo/activarCuerpo/{id}    { activo? }; sin ella, alterna
  *   POST   ecommerce/cuerpo/principalCuerpo/{id}  lo pone de entrada de la tienda
+ *   POST   ecommerce/cuerpo/fondoCuerpo/{id}/{cual}   multipart: imagen; cual = pc | movil
+ *   DELETE ecommerce/cuerpo/fondoCuerpo/{id}/{cual}   lo quita
  *   DELETE ecommerce/cuerpo/deleteCuerpo/{id}     a la papelera, con sus secciones
  *   GET    ecommerce/cuerpo/papelera
  *   POST   ecommerce/cuerpo/restaurarCuerpo/{id}
@@ -55,6 +57,27 @@ use App\Http\Resources\ApiResponder;
 class CuerpoController extends Controller
 {
     use ApiResponder;
+    use \App\Http\Controllers\Concerns\ImagenesDelEcommerce;
+
+    /**
+     * El peso máximo de un FONDO DE PÁGINA: 2 MB.
+     *
+     * Menos que los 4 MB del resto de las imágenes del ecommerce, y a
+     * propósito: un fondo se descarga en CADA página que lo lleve y antes que
+     * nada, porque es lo primero que se ve. Cuatro megas ahí son diez segundos
+     * de pantalla en blanco en un celular con datos.
+     *
+     * LO QUE MENOS PESA ES WebP —un fondo de 1920 × 1080 baja de 4 MB a unos
+     * 200 KB—, y es lo que dice la pantalla; pero no se obliga, porque lo
+     * normal es tener la foto en jpg y no poder convertirla en ese momento.
+     */
+    private const PESO_FONDO = 2097152;
+
+    /** Lo único que sube esta pantalla son fondos, así que vale para todo. */
+    protected function pesoMaximoImagen(): int
+    {
+        return self::PESO_FONDO;
+    }
 
     private const ERRORES_NEGOCIO = [
         'P0001' => 422,   // falta un dato obligatorio
@@ -79,6 +102,9 @@ class CuerpoController extends Controller
         'descripcion'  => 'nullable|string|max:4000',
         'catalogo'     => 'nullable|boolean',
         'activo'       => 'nullable|boolean',
+        // Si las secciones dejan ver la imagen de fondo. Las IMÁGENES no están
+        // aquí: van por su propia puerta, o guardar la página las borraría.
+        'fondo_transparente' => 'nullable|boolean',
         // CON QUÉ SECCIÓN DE PRODUCTOS NACE, al crearla. Sólo se mira al crear: en una
         // página que ya existe las secciones de productos se ponen y se quitan en su
         // editor. Si no existe, la página tampoco se crea: lo dice la base.
@@ -153,15 +179,129 @@ class CuerpoController extends Controller
         CategoriaWebPublicoController::limpiar();
         MarcaWebPublicoController::limpiar();
 
-        return $this->successResponse($r['data'] ?? null, $r['message'] ?? 'Cuerpos de la tienda');
+        return $this->successResponse($this->conUrlDelFondo($r['data'] ?? null),
+                                      $r['message'] ?? 'Cuerpos de la tienda');
+    }
+
+    /**
+     * Le pone a cada página la dirección de sus dos fondos.
+     *
+     * EN LA BASE VA SÓLO EL NOMBRE DEL FICHERO, así que la dirección se arma
+     * aquí, en un sitio: mover el CRM de máquina es cambiar APP_URL y nada
+     * más. Va junto al nombre y no en su lugar, porque lo que se vuelve a
+     * guardar es el nombre.
+     *
+     * Entra una ficha o una lista de ellas: las dos cosas salen de
+     * `fn_cuerpos_json`, y distinguirlas aquí evita tener dos funciones que un
+     * día dejarían de decir lo mismo.
+     */
+    private function conUrlDelFondo($data)
+    {
+        if (!is_array($data)) {
+            return $data;
+        }
+
+        // Una sola ficha
+        if (array_key_exists('id', $data)) {
+            $data['fondo_imagen_url'] = $this->urlImagenEcommerce($data['fondo_imagen'] ?? null);
+            $data['fondo_imagen_movil_url'] = $this->urlImagenEcommerce($data['fondo_imagen_movil'] ?? null);
+            return $data;
+        }
+
+        foreach ($data as &$c) {
+            if (is_array($c)) {
+                $c = $this->conUrlDelFondo($c);
+            }
+        }
+        unset($c);
+
+        return $data;
     }
 
     public function allCuerpos()
     {
         return $this->ejecutar(function () {
             $r = json_decode(DB::selectOne('SELECT ecommerce.fn_cuerpos_listar() as result')->result, true);
-            return $this->successResponse($r['data'], $r['message']);
+            return $this->successResponse($this->conUrlDelFondo($r['data']), $r['message']);
         });
+    }
+
+    /**
+     * EL FONDO DE UNA PÁGINA: una imagen para PC y otra para celular.
+     *
+     * VA POR SU PROPIA PUERTA, no con `editCuerpo`: aquélla escribe la fila
+     * entera, así que guardar el nombre de la página borraría el fondo que se
+     * acaba de subir.
+     *
+     * `cual` es «pc» o «movil». La de celular es un REEMPLAZO de la de PC, no
+     * una imagen suelta: sin la de PC, la base la rechaza.
+     */
+    public function fondoCuerpo(Request $request, $id, $cual)
+    {
+        return $this->ejecutar(function () use ($request, $id, $cual) {
+            if (!$request->hasFile('imagen')) {
+                return $this->errorResponse('Hace falta la imagen', 422);
+            }
+
+            [$nuevo, $error] = $this->guardarImagenEcommerce($request->file('imagen'));
+            if ($error !== null) {
+                return $this->errorResponse($error, 422);
+            }
+
+            try {
+                $result = DB::selectOne(
+                    'SELECT ecommerce.fn_cuerpos_fondo_imagen(?::BIGINT, ?::TEXT, ?::TEXT, '
+                    . self::CASTS_AUDIT . ') as result',
+                    array_merge([(int) $id, $cual, $nuevo], $this->auditoria($request))
+                );
+            } catch (QueryException $e) {
+                // La fila no llegó a guardarse: el fichero recién subido se
+                // quedaría en el disco sin que nada apunte a él
+                $this->borrarImagenEcommerce($nuevo);
+                throw $e;
+            }
+
+            return $this->responderFondo($result);
+        });
+    }
+
+    /** Lo quita y borra el fichero. Quitar el de PC se lleva el de celular. */
+    public function quitarFondoCuerpo(Request $request, $id, $cual)
+    {
+        return $this->ejecutar(function () use ($request, $id, $cual) {
+            $result = DB::selectOne(
+                'SELECT ecommerce.fn_cuerpos_fondo_imagen(?::BIGINT, ?::TEXT, ?::TEXT, '
+                . self::CASTS_AUDIT . ') as result',
+                array_merge([(int) $id, $cual, null], $this->auditoria($request))
+            );
+
+            return $this->responderFondo($result);
+        });
+    }
+
+    /**
+     * Contesta y borra del disco los fondos que acaban de quedarse sin dueño.
+     *
+     * LA BASE DICE CUÁLES SON: ella sabe qué había antes y qué se llevó por
+     * delante (quitar el de PC arrastra el de celular). Aquí sólo se tocan los
+     * ficheros, que es lo que la base no puede hacer.
+     *
+     * UN FONDO SÍ ES DE SU PÁGINA, al revés que las imágenes de una galería:
+     * se sube por esta puerta y por ninguna otra, y el nombre lo pone el
+     * servidor al azar, así que nadie más puede estar apuntando a él.
+     */
+    private function responderFondo($result)
+    {
+        $r = json_decode($result->result, true);
+
+        foreach (($r['data']['sueltas'] ?? []) as $fichero) {
+            $this->borrarImagenEcommerce($fichero);
+        }
+
+        InicioPublicoController::limpiar();
+
+        return $this->successResponse($this->conUrlDelFondo($r['data']['cuerpo'] ?? null),
+                                      $r['message'] ?? 'Fondo de la página');
     }
 
     public function addCuerpo(Request $request)
@@ -250,7 +390,7 @@ class CuerpoController extends Controller
         return $this->ejecutar(function () {
             $r = json_decode(DB::selectOne(
                 'SELECT ecommerce.fn_cuerpos_papelera_listar() as result')->result, true);
-            return $this->successResponse($r['data'], $r['message']);
+            return $this->successResponse($this->conUrlDelFondo($r['data']), $r['message']);
         });
     }
 
@@ -272,6 +412,11 @@ class CuerpoController extends Controller
      * Vacía la papelera ENTERA: borra de verdad los cuerpos que haya ahí con
      * sus secciones y las galerías de sus banners. No lleva ids, como el resto
      * de las papeleras de la casa: es un botón, no una selección.
+     *
+     * Y BORRA SUS FONDOS DEL DISCO. Un fondo sí es de su página —se subió ahí
+     * y por ninguna otra puerta—, al revés que las imágenes de una galería,
+     * que se eligen de la biblioteca compartida y pueden estar en otras diez
+     * partes.
      */
     public function vaciarPapelera(Request $request)
     {
@@ -281,8 +426,18 @@ class CuerpoController extends Controller
                 $this->auditoria($request)
             );
 
+            $r = json_decode($result->result, true);
+            foreach (($r['data']['sueltas'] ?? []) as $fichero) {
+                $this->borrarImagenEcommerce($fichero);
+            }
+
+            InicioPublicoController::limpiar();
+            CategoriaWebPublicoController::limpiar();
+            MarcaWebPublicoController::limpiar();
+
             sistemaLog('info', 'Papelera de cuerpos vaciada');
-            return $this->responder($result);
+            return $this->successResponse($this->conUrlDelFondo($r['data']['papelera'] ?? null),
+                                          $r['message'] ?? 'Papelera de cuerpos');
         });
     }
 }

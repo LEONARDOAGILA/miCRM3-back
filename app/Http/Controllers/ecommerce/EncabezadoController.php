@@ -46,7 +46,12 @@ class EncabezadoController extends Controller
 {
     use ApiResponder;
     use \App\Http\Controllers\Concerns\AccesoDeLaPantalla;
-    use \App\Http\Controllers\Concerns\ImagenesDelEcommerce;
+    // El tope de peso se reescribe más abajo para el FONDO de la fila del
+    // logo (2 MB); el de la casa se guarda con otro nombre para poder
+    // devolvérselo al logo, que sigue con sus 4 MB.
+    use \App\Http\Controllers\Concerns\ImagenesDelEcommerce {
+        pesoMaximoImagen as private pesoMaximoDeLaCasa;
+    }
 
     private const ERRORES_NEGOCIO = [
         'P0001' => 422,   // falta un dato obligatorio
@@ -112,6 +117,11 @@ class EncabezadoController extends Controller
         // aquí, como con el resto de imágenes del ecommerce
         if (isset($r['data']) && is_array($r['data'])) {
             $r['data']['logo_url'] = $this->urlImagenEcommerce($r['data']['logo'] ?? null);
+
+            // Y la de la imagen de fondo de la fila del logo. Va junto al
+            // nombre y no en su lugar: lo que se vuelve a guardar es el nombre
+            $r['data']['fondo_imagen_url'] =
+                $this->urlImagenEcommerce($r['data']['fondo_imagen'] ?? null);
 
             // Y la de cada uno de la lista: la pantalla los enseña en fila con
             // su logo, y sin dirección saldrían todos con el hueco gris
@@ -195,9 +205,6 @@ class EncabezadoController extends Controller
 
     /**
      * Contesta y borra del disco el logo que acaba de dejar de usarse.
-     *
-     * Es una sola fila y el nombre del fichero lo pone el servidor al azar, así
-     * que nadie más puede estar apuntando al que se va.
      */
     private function responderLogo($result, ?string $nuevo)
     {
@@ -205,10 +212,133 @@ class EncabezadoController extends Controller
         $anterior = $r['anterior'] ?? null;
 
         if ($anterior && $anterior !== $nuevo) {
-            $this->borrarImagenEcommerce($anterior);
+            $this->borrarSiNadieLaUsa($anterior);
         }
 
         return $this->responder($result, 'Logo actualizado');
+    }
+
+    // ================================================================
+    // LA IMAGEN DE FONDO DE LA FILA DEL LOGO
+    // ================================================================
+    //
+    // La fila del logo —la del buscador y el carrito— se podía pintar de un
+    // color y nada más. Ahora puede llevar una imagen detrás; sin ella, el
+    // color manda, igual que hasta hoy.
+    //
+    // POR SU PROPIA PUERTA, como el logo y por lo mismo: `editEncabezado`
+    // reescribe el `config` entero y se la llevaría por delante.
+
+    /** Sube (o reemplaza) la imagen de fondo de la fila del logo. */
+    public function fondoImagen(Request $request)
+    {
+        try {
+            if (!$request->hasFile('imagen')) {
+                return $this->errorResponse('Hace falta la imagen', 422);
+            }
+
+            $this->topeDeEstaImagen = 2097152;   // 2 MB; ver más abajo
+            [$nuevo, $error] = $this->guardarImagenEcommerce($request->file('imagen'));
+            $this->topeDeEstaImagen = null;
+            if ($error !== null) {
+                return $this->errorResponse($error, 422);
+            }
+
+            try {
+                $result = DB::selectOne(
+                    'SELECT ecommerce.fn_encabezado_fondo_imagen(?::BIGINT, ?::TEXT, ' . self::CASTS_AUDIT . ') as result',
+                    array_merge([$this->cualPiden($request), $nuevo], $this->auditoria($request))
+                );
+            } catch (QueryException $e) {
+                // La fila no llegó a guardarse: el fichero se quedaría en el
+                // disco sin que nada apunte a él
+                $this->borrarImagenEcommerce($nuevo);
+                throw $e;
+            }
+
+            sistemaLog('info', 'Fondo del encabezado cambiado');
+            return $this->responderFondoImagen($result, $nuevo);
+
+        } catch (QueryException $e) {
+            [$m, $c] = $this->traducirErrorPostgres($e);
+            return $this->errorResponse($m, $c);
+        } catch (Exception $e) {
+            sistemaLog('error', 'Error al cambiar el fondo del encabezado',
+                       ['message' => $e->getMessage()]);
+            return $this->errorResponse($e->getMessage(), 500);
+        }
+    }
+
+    /** La quita: la fila vuelve a ser sólo su color. */
+    public function quitarFondoImagen(Request $request)
+    {
+        try {
+            $result = DB::selectOne(
+                'SELECT ecommerce.fn_encabezado_fondo_imagen(?::BIGINT, ?::TEXT, ' . self::CASTS_AUDIT . ') as result',
+                array_merge([$this->cualPiden($request), null], $this->auditoria($request))
+            );
+
+            sistemaLog('info', 'Fondo del encabezado quitado');
+            return $this->responderFondoImagen($result, null);
+
+        } catch (Exception $e) {
+            sistemaLog('error', 'Error al quitar el fondo del encabezado',
+                       ['message' => $e->getMessage()]);
+            return $this->errorResponse($e->getMessage(), 500);
+        }
+    }
+
+    private function responderFondoImagen($result, ?string $nuevo)
+    {
+        $r = json_decode($result->result, true);
+        $anterior = $r['anterior'] ?? null;
+
+        if ($anterior && $anterior !== $nuevo) {
+            $this->borrarSiNadieLaUsa($anterior);
+        }
+
+        return $this->responder($result, 'Fondo actualizado');
+    }
+
+    /**
+     * BORRA EL FICHERO SÓLO SI NO QUEDA NINGÚN ENCABEZADO USÁNDOLO.
+     *
+     * Un encabezado de campaña se crea COPIANDO otro, y la copia se lleva el
+     * nombre del fichero del original: dos filas apuntando al mismo. Borrarlo
+     * sin mirar dejaba al otro con la imagen rota —y al logo le pasaba ya,
+     * desde que existen los encabezados de campaña—.
+     */
+    private function borrarSiNadieLaUsa(?string $archivo): void
+    {
+        if (!$archivo) { return; }
+
+        $enUso = DB::selectOne(
+            'SELECT count(*) AS n FROM ecommerce.encabezado
+              WHERE logo = ?::VARCHAR OR fondo_imagen = ?::VARCHAR',
+            [$archivo, $archivo]
+        )->n ?? 0;
+
+        if ((int) $enUso === 0) {
+            $this->borrarImagenEcommerce($archivo);
+        }
+    }
+
+    /**
+     * EL FONDO SON 2 MB, NO LOS 4 DEL LOGO.
+     *
+     * Se descarga en CADA visita y antes que nada —está en lo primero que se
+     * pinta—, y una foto sin tocar de 4 MB ahí deja la tienda en blanco unos
+     * segundos en un teléfono. El logo se queda como estaba: es un PNG
+     * pequeño y su ayuda dice 4 MB.
+     *
+     * Se cambia por llamada y no para todo el controlador, que si no el logo
+     * empezaría a rechazar ficheros que hasta hoy entraban.
+     */
+    private ?int $topeDeEstaImagen = null;
+
+    protected function pesoMaximoImagen(): int
+    {
+        return $this->topeDeEstaImagen ?? $this->pesoMaximoDeLaCasa();
     }
 
     // ================================================================
@@ -348,18 +478,21 @@ class EncabezadoController extends Controller
     public function deleteEncabezado(Request $request, $id)
     {
         try {
-            $logo = DB::selectOne(
-                'SELECT logo FROM ecommerce.encabezado WHERE id = ?::BIGINT', [(int) $id])->logo ?? null;
+            $suyas = DB::selectOne(
+                'SELECT logo, fondo_imagen FROM ecommerce.encabezado WHERE id = ?::BIGINT',
+                [(int) $id]
+            );
 
             $result = DB::selectOne(
                 'SELECT ecommerce.fn_encabezados_eliminar(?::BIGINT, ' . self::CASTS_AUDIT . ') as result',
                 array_merge([(int) $id], $this->auditoria($request))
             );
 
-            // El fichero ya no lo mira nadie: cada encabezado tiene el suyo
-            if ($logo) {
-                $this->borrarImagenEcommerce($logo);
-            }
+            // DESPUÉS de borrar la fila y SÓLO si no queda otro encabezado
+            // usándolas: uno de campaña se crea copiando otro, y la copia se
+            // lleva el nombre del fichero del original.
+            $this->borrarSiNadieLaUsa($suyas->logo ?? null);
+            $this->borrarSiNadieLaUsa($suyas->fondo_imagen ?? null);
 
             sistemaLog('info', 'Encabezado borrado', ['id' => (int) $id]);
             return $this->responder($result);

@@ -21,9 +21,12 @@ use App\Http\Controllers\ecommerce\MarcaWebController;
 use App\Http\Controllers\ecommerce\PaginaInformativaController;
 use App\Http\Controllers\ecommerce\PaginaInformativaPublicoController;
 use App\Http\Controllers\ecommerce\PiePaginaController;
+use App\Http\Controllers\ecommerce\Producto360Controller;
 use App\Http\Controllers\ecommerce\ProductoPublicoController;
 use App\Http\Controllers\ecommerce\GrupoProductosController;
 use App\Http\Controllers\ecommerce\ResumenController;
+use App\Http\Controllers\ecommerce\SeccionController;
+use App\Http\Controllers\ecommerce\SeccionElementoController;
 use App\Http\Controllers\ecommerce\SeccionPublicaController;
 use App\Http\Controllers\ecommerce\VentanaEmergenteController;
 use App\Http\Controllers\ecommerce\VentanaEmergentePublicoController;
@@ -224,6 +227,12 @@ Route::group([
     Route::post('activarCuerpo/{id}',       [CuerpoController::class, 'activarCuerpo'])->whereNumber('id');
     // Cuál es la entrada de la tienda. El de antes deja de serlo solo.
     Route::post('principalCuerpo/{id}',     [CuerpoController::class, 'principalCuerpo'])->whereNumber('id');
+    // EL FONDO DE LA PÁGINA, una imagen para PC y otra para celular. Por su
+    // propia puerta: editCuerpo escribe la fila entera y las borraría
+    Route::post('fondoCuerpo/{id}/{cual}',  [CuerpoController::class, 'fondoCuerpo'])
+         ->whereNumber('id')->where('cual', 'pc|movil');                         // multipart: imagen
+    Route::delete('fondoCuerpo/{id}/{cual}', [CuerpoController::class, 'quitarFondoCuerpo'])
+         ->whereNumber('id')->where('cual', 'pc|movil');
     Route::delete('deleteCuerpo/{id}',      [CuerpoController::class, 'deleteCuerpo'])->whereNumber('id');
 
     Route::get('papelera',                  [CuerpoController::class, 'papelera']);
@@ -233,7 +242,144 @@ Route::group([
 });
 
 // ----------------------------------------------------------------------------
-// LAS SECCIONES DE UN CUERPO (administración)
+// LAS SECCIONES DE UNA PÁGINA (motor de plantillas)
+// ----------------------------------------------------------------------------
+// Una página es una pila de secciones, y cada sección es una PLANTILLA del
+// catálogo con sus valores. La página nace VACÍA y las secciones se añaden una
+// a una: crear, ordenar, apagar, eliminar y restaurar.
+//
+// SUSTITUYE AL GRUPO `inicio`, que sigue más abajo hasta que se jubile junto
+// con `ecommerce.inicio_secciones`. La tienda ya lee sólo estas tablas.
+//
+// TODO VA POR EL `id` DE LA SECCIÓN: una misma plantilla puede estar varias
+// veces en la misma página (tres banners, dos grupos de productos), así que la
+// clave del tipo no diría de cuál se habla.
+Route::group([
+    'prefix' => 'seccion', 'middleware' => ['jwt.auth', 'usuario.activo']
+], function () {
+    Route::get('allSecciones',           [SeccionController::class, 'allSecciones']);   // ?cuerpo_id=; sin él, el principal
+    Route::get('getSeccion/{id}',        [SeccionController::class, 'getSeccion'])
+         ->whereNumber('id');                                                           // la sección CON SU PLANTILLA
+    Route::get('gruposDisponibles',      [SeccionController::class, 'gruposDisponibles']); // ?cuerpo_id=
+
+    // LO QUE LA VISTA PREVIA NECESITA PARA PINTAR PRODUCTOS DE VERDAD.
+    //
+    // Es la MISMA tarjeta que recibe la tienda —misma función, mismas
+    // direcciones de imagen—, y por eso no vale la lista del CRM: la del CRM
+    // trae el costo, los códigos y la descripción en HTML, y no trae ni las
+    // fotos puestas ni el precio anterior, que es justo lo que se mira en la
+    // previa. Pintar con otra lista sería enseñar una tarjeta que no existe.
+    Route::get('previaProductos/{grupo}', [SeccionController::class, 'previaProductos'])
+         ->whereNumber('grupo');
+
+    // Y LO MISMO PARA LAS OCHO CLÁSICAS: las imágenes de su galería, sus
+    // categorías o sus marcas, resueltas por la misma función que la tienda.
+    // Éstas no guardan su contenido en ninguna parte —lo buscan al pintarse—,
+    // así que el formulario del CRM no tiene de dónde sacarlo.
+    Route::get('previaContenido/{seccion}', [SeccionController::class, 'previaContenido'])
+         ->whereNumber('seccion');
+
+    Route::post('addSeccion',            [SeccionController::class, 'addSeccion']);     // { cuerpo_id?, plantilla_id, nombre?, grupo_id?, valores? }
+    Route::post('editSeccion/{id}',      [SeccionController::class, 'editSeccion'])
+         ->whereNumber('id');                                                           // { nombre, visible?, desde?, hasta?, valores?, valores_tarjeta? }
+    // Aparte del guardado a propósito: apagar una sección tiene que funcionar
+    // aunque le falte algo por corregir
+    Route::post('visibleSeccion/{id}',   [SeccionController::class, 'visibleSeccion'])
+         ->whereNumber('id');                                                           // { visible? }; sin ella, alterna
+    // UN solo ajuste, sin tocar los demás: lo usa el modelado, que estira una
+    // sección con el ratón y sólo cambia su alto
+    Route::post('campoSeccion/{id}',     [SeccionController::class, 'campoSeccion'])
+         ->whereNumber('id');                                                           // { clave, valor }
+    Route::post('ordenarSecciones',      [SeccionController::class, 'ordenarSecciones']); // { ids: [...], cuerpo_id? }
+
+    // El FICHERO de la imagen va aparte: editSeccion escribe los valores
+    // enteros, así que guardar el rótulo la borraría
+    Route::post('imagenSeccion/{id}',    [SeccionController::class, 'imagenSeccion'])
+         ->whereNumber('id');                                                           // multipart: imagen
+    Route::delete('imagenSeccion/{id}',  [SeccionController::class, 'quitarImagenSeccion'])
+         ->whereNumber('id');
+
+    Route::delete('deleteSeccion/{id}',  [SeccionController::class, 'deleteSeccion'])
+         ->whereNumber('id');                                                           // a la papelera; hay que apagarla antes
+    Route::get('papelera',               [SeccionController::class, 'papelera']);       // ?cuerpo_id=; sin él, de todas
+    Route::post('restaurarSeccion/{id}', [SeccionController::class, 'restaurarSeccion'])
+         ->whereNumber('id');
+    // Sin ids: vacía la papelera entera, como el resto de las de la casa
+    Route::delete('vaciarPapelera',      [SeccionController::class, 'vaciarPapelera']);
+});
+
+// ----------------------------------------------------------------------------
+// LOS ELEMENTOS DE UNA SECCIÓN
+// ----------------------------------------------------------------------------
+// Las listas que lleva una sección POR DENTRO: las imágenes de un banner, las
+// tarjetas de una vitrina, los logos de una cinta de marcas, las frases de una
+// cinta promocional.
+//
+// NO ES UNA GALERÍA NI UN GRUPO DE PRODUCTOS. Aquéllos son pantallas con vida
+// propia que una sección APUNTA (y por eso van como clave foránea); esto es
+// contenido que no existe fuera de su sección y se va con ella.
+//
+// QUÉ LISTAS TIENE CADA TIPO lo dice `ecommerce.plantilla_contenidos`, y qué
+// campos tiene cada elemento, `plantilla_campos` por su `contenido_id`. Añadir
+// un tipo no toca estas rutas.
+// ----------------------------------------------------------------------------
+Route::group([
+    'prefix' => 'elemento', 'middleware' => ['jwt.auth', 'usuario.activo']
+], function () {
+    // Puede llegar con su imagen en el mismo viaje (multipart): en una vitrina,
+    // «añadir una tarjeta» ES elegir una imagen
+    Route::post('addElemento',             [SeccionElementoController::class, 'addElemento']);
+    Route::post('editElemento/{id}',       [SeccionElementoController::class, 'editElemento'])
+         ->whereNumber('id');                                                    // { valores?, producto_id?, grupo_id? }
+
+    // El fichero va aparte, como en las secciones: editElemento escribe los
+    // valores enteros y borraría la imagen
+    Route::post('imagenElemento/{id}',     [SeccionElementoController::class, 'imagenElemento'])
+         ->whereNumber('id');                                                    // { cual: pc|movil } + multipart
+    Route::delete('imagenElemento/{id}',   [SeccionElementoController::class, 'quitarImagenElemento'])
+         ->whereNumber('id');                                                    // ?cual=pc|movil
+
+    Route::post('ordenarElementos',        [SeccionElementoController::class, 'ordenarElementos']);
+    Route::delete('deleteElemento/{id}',   [SeccionElementoController::class, 'deleteElemento'])
+         ->whereNumber('id');                                                    // sin papelera: se lleva sus ficheros
+});
+
+// ----------------------------------------------------------------------------
+// EL GIRO 360° DE UN PRODUCTO
+// ----------------------------------------------------------------------------
+// Las 36 fotos que hacen girar un producto en la tienda. SON DEL PRODUCTO, no
+// de la sección: se suben una vez y las usa cualquier sección «Producto en
+// 360°», en cualquier página.
+//
+// TODO VA POR EL id DEL PRODUCTO, que es la identidad del giro: no hay tabla
+// cabecera, un producto «tiene 360» cuando tiene filas.
+// ----------------------------------------------------------------------------
+Route::group([
+    'prefix' => 'producto360', 'middleware' => ['jwt.auth', 'usuario.activo']
+], function () {
+    Route::get('all360',                   [Producto360Controller::class, 'all360']);
+    Route::get('disponibles360',           [Producto360Controller::class, 'disponibles360']);  // los COMPLETOS
+    Route::get('get360/{producto}',        [Producto360Controller::class, 'get360'])
+         ->whereNumber('producto');                                              // las 36 casillas
+
+    // De una en una: 36 ficheros en un solo viaje son decenas de megas que, si
+    // se cortan, no dejan nada
+    Route::post('imagen360/{producto}',    [Producto360Controller::class, 'imagen360'])
+         ->whereNumber('producto');                                              // { orden } + multipart
+    Route::delete('imagen360/{producto}',  [Producto360Controller::class, 'quitarImagen360'])
+         ->whereNumber('producto');                                              // ?orden=
+    Route::post('ordenar360/{producto}',   [Producto360Controller::class, 'ordenar360'])
+         ->whereNumber('producto');                                              // { imagenes: [...] }
+    Route::delete('delete360/{producto}',  [Producto360Controller::class, 'delete360'])
+         ->whereNumber('producto');                                              // el giro entero
+});
+
+// ----------------------------------------------------------------------------
+// LAS SECCIONES DE UN CUERPO (administración) — EN RETIRADA
+// ----------------------------------------------------------------------------
+// Lo de antes del motor de plantillas, sobre `ecommerce.inicio_secciones`.
+// Sigue en pie mientras las dos tablas conviven, pero la tienda ya no lo lee y
+// la pantalla del CRM tampoco: lo que manda es el grupo `seccion` de arriba.
 // ----------------------------------------------------------------------------
 // Las de fábrica no se crean ni se borran: cada una existe porque la tienda
 // sabe pintarla, y nacen con el cuerpo. Lo que se administra es su orden, su
@@ -375,6 +521,11 @@ Route::group([
     // config entero y se lo llevaría por delante
     Route::post('logo',           [EncabezadoController::class, 'logo']);            // { logo: fichero }
     Route::delete('logo',         [EncabezadoController::class, 'quitarLogo']);      // vuelve al de la tienda
+
+    // Y la imagen de fondo de la FILA DEL LOGO, por lo mismo y por su puerta.
+    // Sin ella, esa fila se pinta con su color, como siempre.
+    Route::post('fondoImagen',    [EncabezadoController::class, 'fondoImagen']);        // { imagen: fichero }
+    Route::delete('fondoImagen',  [EncabezadoController::class, 'quitarFondoImagen']);  // vuelve a sólo color
 
     // EL MENÚ ES DE CADA ENCABEZADO: las que crean, reordenan o vacían
     // llevan `encabezado_id`; sin él se entiende el predeterminado. Las que

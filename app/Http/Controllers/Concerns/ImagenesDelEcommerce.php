@@ -113,9 +113,13 @@ trait ImagenesDelEcommerce
                           . ' (el svg no, porque puede traer código dentro)'];
         }
 
+        // EL MÁXIMO SE LEE, NO SE ESCRIBE: hay pantallas que lo bajan (el fondo
+        // de una página son 2 MB, porque se descarga antes que nada), y un «4 MB»
+        // escrito aquí les haría decir un número que no es el suyo.
         if ($archivo->getSize() > $this->pesoMaximoImagen()) {
             return [null, 'La imagen pesa ' . round($archivo->getSize() / 1048576, 1)
-                          . ' MB y el máximo son 4 MB: guárdala más pequeña antes de subirla'];
+                          . ' MB y el máximo son ' . round($this->pesoMaximoImagen() / 1048576, 1)
+                          . ' MB: guárdala más pequeña antes de subirla'];
         }
 
         if (@getimagesize($archivo->getRealPath()) === false) {

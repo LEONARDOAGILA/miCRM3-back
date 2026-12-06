@@ -143,6 +143,16 @@ class InicioPublicoController extends Controller
      */
     private function conUrls(array $datos): array
     {
+        // EL FONDO DE LA PÁGINA, en PC y en celular. De la base viene el nombre
+        // del fichero; la dirección se arma aquí, como la de todas las demás.
+        // Se sustituye en su sitio —no se añade una clave `_url` al lado— porque
+        // la tienda no tiene nada que hacer con el nombre del fichero.
+        if (isset($datos['cuerpo']) && is_array($datos['cuerpo'])) {
+            foreach (['fondo_imagen', 'fondo_imagen_movil'] as $cual) {
+                $datos['cuerpo'][$cual] = $this->urlImagenEcommerce($datos['cuerpo'][$cual] ?? null);
+            }
+        }
+
         $datos['secciones'] = array_map(function ($s) {
             if (isset($s['imagenes']) && is_array($s['imagenes'])) {
                 $s['imagenes'] = array_map(function ($i) {
@@ -185,6 +195,35 @@ class InicioPublicoController extends Controller
                     return $m;
                 }, $s['marcas']);
             }
+            // LOS ELEMENTOS DE LOS TIPOS DE LA ETAPA 5. De la base viene el
+            // nombre del fichero y la tienda los pinta con un `<img src>`: sin
+            // esto, el navegador lo resuelve contra la dirección de la página
+            // y sale la imagen rota, SIN NINGÚN ERROR en la consola.
+            //
+            // Están en la carpeta de la tienda (`img/ecommerce`), la misma que
+            // el fondo de una página: los sube el CRM por su propia puerta, no
+            // salen de la biblioteca de galerías.
+            if (isset($s['elementos']) && is_array($s['elementos'])) {
+                foreach ($s['elementos'] as $lista => $cuales) {
+                    if (!is_array($cuales)) { continue; }
+                    $s['elementos'][$lista] = array_map(function ($e) {
+                        if (is_array($e)) {
+                            foreach (['imagen', 'imagen_movil'] as $cual) {
+                                $e[$cual] = $this->urlImagenEcommerce($e[$cual] ?? null);
+                            }
+                        }
+                        return $e;
+                    }, $cuales);
+                }
+            }
+
+            // Y LAS 36 FOTOS DE UN GIRO 360°, que vienen como una lista de
+            // nombres pelados (`ecommerce.productos_360`).
+            if (isset($s['giro']) && is_array($s['giro'])) {
+                $s['giro'] = array_values(array_filter(array_map(
+                    fn ($f) => $this->urlImagenEcommerce($f), $s['giro'])));
+            }
+
             return $s;
         }, $datos['secciones'] ?? []);
 

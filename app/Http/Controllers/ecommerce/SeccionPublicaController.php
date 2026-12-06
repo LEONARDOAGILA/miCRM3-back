@@ -104,6 +104,11 @@ class SeccionPublicaController extends Controller
                     // (null) y allá se decide
                     if (($seccion['clave'] ?? null) === 'header') {
                         $seccion['logo'] = $this->urlImagenEcommerce($seccion['logo'] ?? null);
+                        // Y la imagen de fondo de la fila del logo. Sin ella
+                        // la clave viaja igual (null) y la tienda pinta sólo
+                        // el color, que es como ha ido siempre
+                        $seccion['fondo_imagen'] =
+                            $this->urlImagenEcommerce($seccion['fondo_imagen'] ?? null);
                     }
 
                     foreach (['grupos', 'grupos_abajo'] as $franja) {
