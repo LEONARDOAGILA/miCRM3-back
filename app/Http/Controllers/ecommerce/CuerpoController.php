@@ -40,6 +40,7 @@ use App\Http\Resources\ApiResponder;
  *   POST   ecommerce/cuerpo/addCuerpo             { nombre, ruta, categoria_id?, marca_id?,
  *                                                   titulo?, descripcion?, catalogo?, activo? }
  *   POST   ecommerce/cuerpo/editCuerpo/{id}       lo mismo
+ *   POST   ecommerce/cuerpo/clonarCuerpo/{id}     { nombre, ruta, secciones?: [ids] }
  *   POST   ecommerce/cuerpo/activarCuerpo/{id}    { activo? }; sin ella, alterna
  *   POST   ecommerce/cuerpo/principalCuerpo/{id}  lo pone de entrada de la tienda
  *   POST   ecommerce/cuerpo/fondoCuerpo/{id}/{cual}   multipart: imagen; cual = pc | movil
@@ -333,6 +334,86 @@ class CuerpoController extends Controller
 
             sistemaLog('info', $id === null ? 'Cuerpo creado' : 'Cuerpo guardado',
                        ['nombre' => (string) ($d['nombre'] ?? ''), 'id' => $id]);
+            return $this->responder($result);
+        });
+    }
+
+    /**
+     * CLONAR UNA PÁGINA ENTERA, CON LAS SECCIONES QUE SE ELIJAN.
+     *
+     * Armar «Navidad 2027» a partir de «Navidad 2026» era repetir a mano
+     * quince secciones con sus colores, sus textos y sus imágenes.
+     *
+     * NOMBRE Y DIRECCIÓN LOS PONE QUIEN CLONA —son los dos únicos datos que no
+     * se pueden repetir—; el resto sale del origen. En `secciones` van los ids
+     * a copiar y en qué orden; sin esa lista, se copian todas.
+     *
+     * LOS FICHEROS SE COPIAN DE VERDAD, y ese es el único trabajo que no puede
+     * hacer la base. Por eso son tres pasos y el orden importa:
+     *
+     *   1. la base dice qué ficheros hacen falta
+     *   2. aquí se copian, cada uno con un nombre nuevo
+     *   3. la base inserta la copia ya con los nombres nuevos
+     *
+     * Si el tercero falla no queda media página en la base, sólo las copias
+     * recién hechas en el disco, y ésas se borran aquí mismo.
+     */
+    public function clonarCuerpo(Request $request, $id)
+    {
+        return $this->ejecutar(function () use ($request, $id) {
+            $d = $this->datosDe($request);
+
+            $validator = Validator::make($d, self::REGLAS + [
+                'secciones'   => 'sometimes|array',
+                'secciones.*' => 'required|integer|min:1',
+            ]);
+            if ($validator->fails()) {
+                return $this->errorResponse($validator->errors()->first(), 422);
+            }
+
+            $secciones = array_key_exists('secciones', $d) ? array_values($d['secciones']) : null;
+
+            // 1. QUÉ FICHEROS HACEN FALTA. Va fuera de la transacción a
+            //    propósito: sólo lee, y así la transacción dura lo que dura
+            //    escribir, no lo que tarda el disco en copiar diez imágenes.
+            $lista = json_decode(DB::selectOne(
+                'SELECT ecommerce.fn_cuerpos_clonar_ficheros(?::BIGINT, ?::JSONB) as result',
+                [(int) $id, $secciones === null ? null : json_encode($secciones)]
+            )->result, true);
+
+            // 2. LAS COPIAS. Lo que no se pueda copiar se queda fuera del mapa
+            //    y la copia apunta al fichero del original: mejor una imagen
+            //    compartida que una página clonada a medias.
+            $mapa = [];
+            foreach (($lista['data']['ficheros'] ?? []) as $fichero) {
+                $copia = $this->copiarImagenEcommerce($fichero);
+                if ($copia !== null) {
+                    $mapa[$fichero] = $copia;
+                }
+            }
+
+            try {
+                // 3. LA COPIA EN LA BASE, de una pieza: o entra la página con
+                //    todas sus secciones, o no entra nada.
+                $result = DB::transaction(fn() => DB::selectOne(
+                    'SELECT ecommerce.fn_cuerpos_clonar(?::BIGINT, ?::JSONB, '
+                    . self::CASTS_AUDIT . ') as result',
+                    array_merge(
+                        [(int) $id, json_encode($d + ['secciones' => $secciones, 'ficheros' => $mapa])],
+                        $this->auditoria($request)
+                    )
+                ));
+            } catch (Exception $e) {
+                // Las copias que acaban de nacer no las apunta nadie
+                foreach ($mapa as $copia) {
+                    $this->borrarImagenEcommerce($copia);
+                }
+                throw $e;
+            }
+
+            sistemaLog('info', 'Cuerpo clonado',
+                       ['origen' => (int) $id, 'nombre' => (string) ($d['nombre'] ?? ''),
+                        'ficheros' => count($mapa)]);
             return $this->responder($result);
         });
     }

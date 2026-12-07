@@ -133,6 +133,48 @@ trait ImagenesDelEcommerce
     }
 
     /**
+     * Copia un fichero que ya está guardado y devuelve el nombre de la copia.
+     *
+     * LO PIDE CLONAR UNA PÁGINA. Compartir el nombre entre el original y la
+     * copia saldría gratis hoy y rompería mañana: cambiar la imagen de una
+     * sección devuelve la anterior para borrarla del disco, y nadie mira si
+     * otra fila la está usando. Quien copia una página espera dos páginas
+     * independientes.
+     *
+     * Devuelve null si no hay nada que copiar o si el fichero ya no está: el
+     * que llama decide si eso es un error (al clonar no lo es — la copia se
+     * queda sin esa imagen, igual que el original, que tampoco la tiene).
+     */
+    protected function copiarImagenEcommerce(?string $nombre): ?string
+    {
+        $nombre = basename(trim((string) $nombre));
+        if ($nombre === '' || $nombre === '.' || $nombre === '..') {
+            return null;
+        }
+
+        $carpeta = storage_path('app/' . $this->carpetaEcommerce());
+        $origen  = $carpeta . '/' . $nombre;
+        if (!is_file($origen)) {
+            return null;
+        }
+
+        // La extensión del origen, y sólo si es una de las nuestras: el nombre
+        // sale de la base, pero una extensión rara aquí sería un fichero que
+        // el servidor web podría ejecutar.
+        $extension = strtolower(pathinfo($nombre, PATHINFO_EXTENSION));
+        if (!in_array($extension, $this->extensionesImagen(), true)) {
+            return null;
+        }
+
+        $copia = Str::random(40) . '.' . $extension;
+        if (!@copy($origen, $carpeta . '/' . $copia)) {
+            return null;
+        }
+
+        return $copia;
+    }
+
+    /**
      * Borra el fichero del disco.
      *
      * NO SE LLAMA AL QUITAR UNA FILA, sólo al vaciar la papelera: mientras la

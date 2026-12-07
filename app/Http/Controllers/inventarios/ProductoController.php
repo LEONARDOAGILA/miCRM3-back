@@ -71,6 +71,10 @@ class ProductoController extends Controller
         'nombre'           => 'texto',
         // Se filtra por lo que SE VE en la celda: «Sí» / «No»
         'impuesto'         => 'texto',
+        // El giro 360, también por lo que se ve: «Completo» o «12 de 36».
+        // Escribir «de 36» saca justo los que están a medias, que es para lo
+        // que sirve la columna.
+        'giro_360'         => 'texto',
         'marca_nombre'     => 'texto',
         'categoria_nombre' => 'texto',
         'modelo'           => 'texto',

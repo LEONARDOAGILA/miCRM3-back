@@ -224,6 +224,9 @@ Route::group([
     Route::get('allCuerpos',                [CuerpoController::class, 'allCuerpos']);
     Route::post('addCuerpo',                [CuerpoController::class, 'addCuerpo']);        // { nombre, ruta, categoria_id?, marca_id?, … }
     Route::post('editCuerpo/{id}',          [CuerpoController::class, 'editCuerpo'])->whereNumber('id');
+    // CLONAR UNA PÁGINA con las secciones que se elijan: { nombre, ruta,
+    // secciones?: [ids en su orden] }. Sin la lista, se copian todas
+    Route::post('clonarCuerpo/{id}',        [CuerpoController::class, 'clonarCuerpo'])->whereNumber('id');
     Route::post('activarCuerpo/{id}',       [CuerpoController::class, 'activarCuerpo'])->whereNumber('id');
     // Cuál es la entrada de la tienda. El de antes deja de serlo solo.
     Route::post('principalCuerpo/{id}',     [CuerpoController::class, 'principalCuerpo'])->whereNumber('id');
